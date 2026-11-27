@@ -4,7 +4,7 @@
 
 <h1 align="center">Villife on iOS</h1>
 
-<p align="center">A clean music player with hundreds of thousands of tracks from your search. No ads, no subscription.</p>
+<p align="center">A clean music player with 100,000 tracks from your search. No ads, no subscription.</p>
 
 ---
 
