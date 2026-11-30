@@ -25,6 +25,8 @@ final class Player {
     var errorMessage: String?
 
     @ObservationIgnored weak var library: Library?
+    @ObservationIgnored weak var downloads: Downloads?
+    @ObservationIgnored weak var connectivity: Connectivity?
     @ObservationIgnored private let decks: [AVPlayer] = [AVPlayer(), AVPlayer()]
     @ObservationIgnored private var active = 0
     @ObservationIgnored private var preloadedID: String?
@@ -70,8 +72,26 @@ final class Player {
         })
     }
 
-    func start(queue tracks: [Track], at startIndex: Int? = nil, shuffled: Bool = false) {
-        guard !tracks.isEmpty else { return }
+    func isPlayable(_ track: Track) -> Bool {
+        (connectivity?.isOnline ?? true) || downloads?.contains(track.id) == true
+    }
+
+    private func rejectOffline() {
+        errorMessage = String(localized: "This track is not downloaded and there is no connection")
+    }
+
+    func start(queue source: [Track], at requestedIndex: Int? = nil, shuffled: Bool = false) {
+        var tracks = source
+        var startIndex = requestedIndex
+        if !(connectivity?.isOnline ?? true) {
+            let startID = requestedIndex.flatMap { source.indices.contains($0) ? source[$0].id : nil }
+            tracks = source.filter { isPlayable($0) }
+            startIndex = startID.flatMap { id in tracks.firstIndex { $0.id == id } }
+        }
+        guard !tracks.isEmpty else {
+            if !source.isEmpty { rejectOffline() }
+            return
+        }
         originalQueue = tracks
         shuffle = shuffled
         if shuffled {
@@ -87,6 +107,10 @@ final class Player {
     }
 
     func play(_ track: Track, in list: [Track]) {
+        guard isPlayable(track) else {
+            rejectOffline()
+            return
+        }
         let tracks = list.isEmpty ? [track] : list
         let position = tracks.firstIndex { $0.id == track.id } ?? 0
         start(queue: tracks, at: position)
@@ -126,7 +150,13 @@ final class Player {
             seek(to: 0)
             return
         }
-        load(at: index == 0 ? queue.count - 1 : index - 1, fade: false)
+        for step in 1...queue.count {
+            let candidate = ((index - step) % queue.count + queue.count) % queue.count
+            if isPlayable(queue[candidate]) {
+                load(at: candidate, fade: false)
+                return
+            }
+        }
     }
 
     func seek(to seconds: Double) {
@@ -170,6 +200,10 @@ final class Player {
     }
 
     func playNext(_ track: Track) {
+        guard isPlayable(track) else {
+            rejectOffline()
+            return
+        }
         guard !queue.isEmpty else {
             start(queue: [track])
             return
@@ -180,6 +214,10 @@ final class Player {
     }
 
     func enqueue(_ track: Track) {
+        guard isPlayable(track) else {
+            rejectOffline()
+            return
+        }
         guard !queue.isEmpty else {
             start(queue: [track])
             return
@@ -253,12 +291,14 @@ final class Player {
     private func nextIndex(auto: Bool) -> Int? {
         guard !queue.isEmpty else { return nil }
         if auto && repeatMode == .one { return index }
-        if index + 1 < queue.count { return index + 1 }
-        return repeatMode == .all ? 0 : nil
+        var candidates = Array((index + 1)..<queue.count)
+        if repeatMode == .all { candidates += Array(0..<index) }
+        return candidates.first { isPlayable(queue[$0]) }
     }
 
     private func makeItem(for track: Track) -> AVPlayerItem {
-        AVPlayerItem(url: SearchAPI.streamURL(for: track))
+        if let local = downloads?.fileURL(for: track.id) { return AVPlayerItem(url: local) }
+        return AVPlayerItem(url: SearchAPI.streamURL(for: track))
     }
 
     private func invalidatePreload() {
@@ -450,8 +490,7 @@ final class Player {
         artworkImage = nil
         guard let url = track.artworkURL else { return }
         artworkTask = Task { [weak self] in
-            guard let (data, _) = try? await URLSession.shared.data(from: url),
-                  let image = UIImage(data: data) else { return }
+            guard let image = await ArtworkStore.image(for: url) else { return }
             if Task.isCancelled { return }
             guard let self, self.current?.id == track.id else { return }
             self.artworkImage = image

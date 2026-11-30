@@ -75,11 +75,14 @@ final class Appearance {
 
 struct AppBackgroundView: View {
     @Environment(Appearance.self) private var appearance
+    @AppStorage("liquidDrop") private var liquidDrop = true
 
     var body: some View {
         Color(.systemBackground)
             .overlay {
-                if let image = appearance.image {
+                if liquidDrop {
+                    LiquidDropBackground()
+                } else if let image = appearance.image {
                     Image(uiImage: image)
                         .resizable()
                         .scaledToFill()
@@ -96,6 +99,7 @@ struct AppScreen: ViewModifier {
     func body(content: Content) -> some View {
         content
             .scrollContentBackground(.hidden)
+            .scrollEdgeEffectStyle(.soft, for: .all)
             .background { AppBackgroundView().ignoresSafeArea() }
     }
 }

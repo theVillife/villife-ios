@@ -2,6 +2,8 @@ import SwiftUI
 
 struct SearchView: View {
     @Environment(Library.self) private var library
+    @Environment(Downloads.self) private var downloads
+    @Environment(Connectivity.self) private var connectivity
     @State private var query = ""
     @State private var results: [Track] = []
     @State private var loading = false
@@ -14,7 +16,7 @@ struct SearchView: View {
             content
                 .appScreen()
                 .navigationTitle("Search")
-                .searchable(text: $query, prompt: "Tracks and artists")
+                .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Tracks and artists")
                 .onSubmit(of: .search) { run(immediately: true) }
                 .onChange(of: query) { _, _ in run(immediately: false) }
         }
@@ -25,7 +27,7 @@ struct SearchView: View {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty {
             if library.recentSearches.isEmpty {
-                ContentUnavailableView("Search", systemImage: "magnifyingglass", description: Text("Type a track or an artist name."))
+                ContentUnavailableView { Label { Text("Search") } icon: { VIcon("vl-search", size: 44) } } description: { Text("Type a track or an artist name.") }
             } else {
                 List {
                     Section {
@@ -91,6 +93,18 @@ struct SearchView: View {
             if !immediately {
                 try? await Task.sleep(for: .milliseconds(450))
                 if Task.isCancelled { return }
+            }
+            if !connectivity.isOnline {
+                let needle = trimmed.lowercased()
+                var seen = Set<String>()
+                results = (downloads.tracks + library.favorites + library.history).filter { track in
+                    downloads.contains(track.id)
+                        && (track.title.lowercased().contains(needle) || track.artist.lowercased().contains(needle))
+                        && seen.insert(track.id).inserted
+                }
+                searched = true
+                loading = false
+                return
             }
             loading = true
             failure = nil

@@ -17,6 +17,7 @@ final class Library {
     var recentSearches: [String] = []
 
     @ObservationIgnored private let fileURL: URL
+    @ObservationIgnored var onChange: (() -> Void)?
 
     init() {
         let directory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -112,17 +113,17 @@ final class Library {
         recentSearches.removeAll { $0.caseInsensitiveCompare(trimmed) == .orderedSame }
         recentSearches.insert(trimmed, at: 0)
         if recentSearches.count > 12 { recentSearches.removeLast(recentSearches.count - 12) }
-        save()
+        write()
     }
 
     func removeRecentSearch(_ query: String) {
         recentSearches.removeAll { $0 == query }
-        save()
+        write()
     }
 
     func clearRecentSearches() {
         recentSearches = []
-        save()
+        write()
     }
 
     func exportData() -> Data {
@@ -153,8 +154,17 @@ final class Library {
         playlists = []
         history = []
         recentSearches = []
-        save()
+        write()
     }
+
+    func replaceFromSync(favorites: [Track], playlists: [Playlist], history: [Track]) {
+        self.favorites = favorites
+        self.playlists = playlists
+        self.history = Array(history.prefix(100))
+        write()
+    }
+
+    var isEmpty: Bool { favorites.isEmpty && playlists.isEmpty && history.isEmpty }
 
     private func load() {
         guard let data = try? Data(contentsOf: fileURL),
@@ -166,6 +176,11 @@ final class Library {
     }
 
     private func save() {
+        write()
+        onChange?()
+    }
+
+    private func write() {
         let file = LibraryFile(favorites: favorites, playlists: playlists, history: history, recentSearches: recentSearches)
         guard let data = try? JSONEncoder().encode(file) else { return }
         try? data.write(to: fileURL, options: .atomic)

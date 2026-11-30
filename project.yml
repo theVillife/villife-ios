@@ -37,7 +37,12 @@ targets:
           - ru
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: true
-        UILaunchScreen: {}
+        UILaunchScreen:
+          UIColorName: LaunchBackground
+          UIImageName: LaunchLogo
+        NSCameraUsageDescription: Villife uses the camera to scan the QR code that signs you in on your computer.
+        UIAppFonts:
+          - Montserrat-ExtraBold.ttf
         UIBackgroundModes:
           - audio
         UISupportedInterfaceOrientations:

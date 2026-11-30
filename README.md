@@ -23,5 +23,5 @@ Download the latest `.ipa` from [Releases](https://github.com/theVillife/villife
 
 ## Links
 
-- Website: https://villife.hs.vc/
+- Website: https://villife.org/
 - Desktop app and releases: https://github.com/whatawhere/villife

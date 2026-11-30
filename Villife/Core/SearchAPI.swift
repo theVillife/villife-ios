@@ -24,7 +24,7 @@ private struct LRCResponse: Decodable {
 }
 
 enum SearchAPI {
-    static let defaultBase = "https://villife-search.telesamafia.workers.dev"
+    static let defaultBase = "https://source.villife.org"
 
     static var base: URL {
         let stored = UserDefaults.standard.string(forKey: "workerBase") ?? ""
