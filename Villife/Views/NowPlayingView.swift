@@ -22,11 +22,14 @@ struct VIcon: View {
 struct NowPlayingView: View {
     @Environment(Player.self) private var player
     @Environment(Library.self) private var library
+    @Environment(Downloads.self) private var downloads
     @Environment(\.dismiss) private var dismiss
+    @AppStorage("liquidDrop") private var liquidDrop = true
     @State private var scrub: Double?
     @State private var showLyrics = false
     @State private var showQueue = false
     @State private var showPlaylists = false
+    @State private var more: [Track] = []
 
     var body: some View {
         GeometryReader { geo in
@@ -36,7 +39,7 @@ struct NowPlayingView: View {
                     if wide {
                         wideLayout(track, size: geo.size)
                     } else {
-                        narrowLayout(track, width: geo.size.width)
+                        narrowLayout(track, width: geo.size.width, height: geo.size.height)
                     }
                 }
             }
@@ -56,19 +59,106 @@ struct NowPlayingView: View {
 
     // MARK: Layouts
 
-    private func narrowLayout(_ track: Track, width: CGFloat) -> some View {
-        VStack(spacing: 18) {
-            grabber
-            media(track)
-            titleBlock(track)
-            scrubber
-            controls
-            extras
+    private func narrowLayout(_ track: Track, width: CGFloat, height: CGFloat) -> some View {
+        ScrollView(showsIndicators: false) {
+            VStack(spacing: 28) {
+                VStack(spacing: 18) {
+                    grabber
+                    media(track)
+                    titleBlock(track)
+                    scrubber
+                    controls
+                    extras
+                }
+                .frame(height: height - 8)
+                waveBar(track)
+                artistCard(track)
+                upNext
+                trackSection("More from this artist", more.filter { $0.id != track.id })
+            }
+            .padding(.horizontal, 24)
+            .padding(.bottom, 40)
+            .frame(maxWidth: min(width, 520))
+            .frame(maxWidth: .infinity)
         }
-        .padding(.horizontal, 24)
-        .padding(.bottom, 12)
-        .frame(maxWidth: min(width, 520))
+    }
+
+    private func artistCard(_ track: Track) -> some View {
+        HStack(spacing: 14) {
+            ArtworkView(url: track.artworkURL, radius: 40)
+                .frame(width: 72, height: 72)
+                .clipShape(Circle())
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Artist").font(.footnote).foregroundStyle(.white.opacity(0.7))
+                Text(track.artist).font(.title3.weight(.bold)).foregroundStyle(.white).lineLimit(1)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(14)
         .frame(maxWidth: .infinity)
+        .glassEffect(.regular, in: .rect(cornerRadius: 30))
+    }
+
+    private func waveBar(_ track: Track) -> some View {
+        Button {
+            player.start(queue: library.favorites.isEmpty ? player.queue : library.favorites, shuffled: true)
+        } label: {
+            VStack(spacing: 2) {
+                Text("Mix by track").font(.subheadline)
+                HStack(spacing: 6) {
+                    VIcon("vl-play", size: 18)
+                    Text(track.title).font(.title2.weight(.bold)).lineLimit(1)
+                }
+            }
+            .foregroundStyle(.white)
+            .frame(maxWidth: .infinity)
+            .frame(height: 76)
+            .background(
+                LinearGradient(colors: [.white.opacity(0.08), .white.opacity(0.35), .white.opacity(0.08)], startPoint: .leading, endPoint: .trailing),
+                in: RoundedRectangle(cornerRadius: 26, style: .continuous)
+            )
+            .overlay(alignment: .center) {
+                VIcon("vl-wave", size: 120).foregroundStyle(.white.opacity(0.12))
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .task(id: track.id) {
+            more = []
+            guard !track.artist.isEmpty else { return }
+            let info = ArtistInfo(id: track.artistId, name: track.artist, artwork: track.artwork, tracks: [])
+            more = Array(await OnlineArtistTracks.load(for: info).prefix(8))
+        }
+    }
+
+    private var upNext: some View {
+        trackSection("Up next", Array(player.queue.dropFirst(player.index + 1).prefix(8)))
+    }
+
+    @ViewBuilder
+    private func trackSection(_ title: LocalizedStringKey, _ items: [Track]) -> some View {
+        if !items.isEmpty {
+            VStack(alignment: .leading, spacing: 12) {
+                Text(title).font(.title2.bold()).foregroundStyle(.white)
+                ForEach(items) { item in
+                    Button {
+                        player.play(item, in: items)
+                    } label: {
+                        HStack(spacing: 12) {
+                            ArtworkView(url: item.artworkURL, radius: 10).frame(width: 52, height: 52)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(item.title).font(.body).foregroundStyle(.white).lineLimit(1)
+                                Text(item.artist).font(.subheadline).foregroundStyle(.white.opacity(0.7)).lineLimit(1)
+                            }
+                            Spacer(minLength: 0)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
     }
 
     private func wideLayout(_ track: Track, size: CGSize) -> some View {
@@ -108,19 +198,10 @@ struct NowPlayingView: View {
         GeometryReader { proxy in
             ZStack {
                 Color.black
-                if let url = player.current?.artworkURL {
-                    AsyncImage(url: url) { phase in
-                        if case .success(let image) = phase {
-                            image
-                                .resizable()
-                                .scaledToFill()
-                                .frame(width: proxy.size.width, height: proxy.size.height)
-                                .clipped()
-                                .blur(radius: 70)
-                                .saturation(1.3)
-                                .opacity(0.6)
-                        }
-                    }
+                if liquidDrop {
+                    LiquidDropBackground()
+                } else if let url = player.current?.artworkURL {
+                    CoverBackdrop(url: url, size: proxy.size)
                 }
                 // Dark scrim keeps white text and controls readable on bright covers.
                 LinearGradient(
@@ -141,7 +222,7 @@ struct NowPlayingView: View {
         Button {
             dismiss()
         } label: {
-            Image(systemName: "chevron.down").font(.headline).frame(width: 40, height: 40)
+            VIcon("vl-chevron-down", size: 20).frame(width: 40, height: 40)
         }
         .buttonStyle(.glass)
         .buttonBorderShape(.circle)
@@ -154,31 +235,33 @@ struct NowPlayingView: View {
             Spacer()
             Text("Now playing").font(.footnote.weight(.semibold)).foregroundStyle(.white.opacity(0.75))
             Spacer()
-            Color.clear.frame(width: 40, height: 40)
+            HStack(spacing: 4) {
+                RoutePicker().frame(width: 40, height: 40)
+                Button {
+                    showQueue = true
+                } label: {
+                    VIcon("vl-queue", size: 22).foregroundStyle(.white).frame(width: 40, height: 40)
+                }
+            }
         }
         .padding(.top, 8)
     }
 
     private func titleBlock(_ track: Track) -> some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 14) {
+            ArtworkView(url: track.artworkURL, radius: 40)
+                .frame(width: 52, height: 52)
+                .clipShape(Circle())
             VStack(alignment: .leading, spacing: 3) {
                 Text(track.title).font(.title3.weight(.bold)).foregroundStyle(.white).lineLimit(2)
-                Text(track.artist).font(.body).foregroundStyle(.white.opacity(0.75)).lineLimit(1)
+                Text(track.artist).font(.body).foregroundStyle(.white.opacity(0.7)).lineLimit(1)
             }
-            .shadow(color: .black.opacity(0.35), radius: 4)
             Spacer(minLength: 0)
-            Button {
-                library.toggleFavorite(track)
-            } label: {
-                Image(systemName: library.isFavorite(track) ? "heart.fill" : "heart")
-                    .font(.title3)
-                    .foregroundStyle(library.isFavorite(track) ? .pink : .white)
-                    .frame(width: 44, height: 44)
-                    .contentTransition(.symbolEffect(.replace))
+            if let link = track.shareURL {
+                ShareLink(item: link) {
+                    VIcon("vl-share", size: 24).foregroundStyle(.white).frame(width: 44, height: 44)
+                }
             }
-            .buttonStyle(.glass)
-            .buttonBorderShape(.circle)
-            .sensoryFeedback(.impact, trigger: library.isFavorite(track))
         }
     }
 
@@ -209,8 +292,7 @@ struct NowPlayingView: View {
                 Button {
                     player.toggleShuffle()
                 } label: {
-                    Image(systemName: "shuffle")
-                        .font(.body.weight(.semibold))
+                    VIcon("vl-shuffle", size: 22)
                         .foregroundStyle(player.shuffle ? Color.accentColor : .white)
                         .frame(width: 44, height: 44)
                 }
@@ -235,8 +317,9 @@ struct NowPlayingView: View {
                     }
                     .frame(width: 72, height: 72)
                 }
-                .buttonStyle(.glassProminent)
-                .buttonBorderShape(.circle)
+                .buttonStyle(.plain)
+                .foregroundStyle(.white)
+                .background(Circle().fill(Color.accentColor))
                 Button {
                     player.next()
                 } label: {
@@ -244,16 +327,17 @@ struct NowPlayingView: View {
                 }
                 .buttonStyle(.glass)
                 .buttonBorderShape(.circle)
-                Button {
-                    player.cycleRepeat()
-                } label: {
-                    Image(systemName: player.repeatMode == .one ? "repeat.1" : "repeat")
-                        .font(.body.weight(.semibold))
-                        .foregroundStyle(player.repeatMode == .off ? Color.white : Color.accentColor)
-                        .frame(width: 44, height: 44)
+                if let track = player.current {
+                    Button {
+                        library.toggleFavorite(track)
+                    } label: {
+                        VIcon(library.isFavorite(track) ? "vl-heart-fill" : "vl-heart", size: 24)
+                            .foregroundStyle(library.isFavorite(track) ? Color.accentColor : .white)
+                            .frame(width: 44, height: 44)
+                    }
+                    .buttonStyle(.glass)
+                    .buttonBorderShape(.circle)
                 }
-                .buttonStyle(.glass)
-                .buttonBorderShape(.circle)
             }
             .frame(maxWidth: .infinity)
         }
@@ -262,54 +346,98 @@ struct NowPlayingView: View {
     }
 
     private var extras: some View {
-        GlassEffectContainer(spacing: 12) {
-            HStack(spacing: 12) {
-                Button {
-                    withAnimation(.smooth) { showLyrics.toggle() }
-                } label: {
-                    Image(systemName: "quote.bubble")
-                        .foregroundStyle(showLyrics ? Color.accentColor : .white)
-                        .frame(width: 44, height: 44)
+        HStack(spacing: 12) {
+            pill("vl-repeat", active: player.repeatMode != .off) { player.cycleRepeat() }
+            pill("vl-lyrics", active: showLyrics) { withAnimation(.smooth) { showLyrics.toggle() } }
+            pill(downloaded ? "vl-download-done" : "vl-download", active: downloaded) {
+                guard let track = player.current else { return }
+                if downloads.contains(track.id) {
+                    downloads.remove(track)
+                } else if !downloads.isDownloading(track.id) {
+                    downloads.download(track)
                 }
-                .buttonStyle(.glass)
-                .buttonBorderShape(.circle)
-                Menu {
-                    if player.sleepEndsAt != nil {
-                        Button("Turn off timer", systemImage: "moon.zzz") { player.setSleepTimer(minutes: nil) }
-                        Divider()
-                    }
-                    ForEach([5, 15, 30, 45, 60, 90], id: \.self) { minutes in
-                        Button("\(minutes) min") { player.setSleepTimer(minutes: minutes) }
-                    }
-                } label: {
-                    Image(systemName: player.sleepEndsAt == nil ? "moon.zzz" : "moon.zzz.fill")
-                        .foregroundStyle(player.sleepEndsAt == nil ? Color.white : Color.accentColor)
-                        .frame(width: 44, height: 44)
-                }
-                .buttonStyle(.glass)
-                .buttonBorderShape(.circle)
-                RoutePicker()
-                    .frame(width: 44, height: 44)
-                    .glassEffect(.regular.interactive(), in: .circle)
-                Button {
-                    showPlaylists = true
-                } label: {
-                    Image(systemName: "plus.rectangle.on.rectangle")
-                        .foregroundStyle(.white)
-                        .frame(width: 44, height: 44)
-                }
-                .buttonStyle(.glass)
-                .buttonBorderShape(.circle)
-                Button {
-                    showQueue = true
-                } label: {
-                    VIcon("vl-queue", size: 20).foregroundStyle(.white).frame(width: 44, height: 44)
-                }
-                .buttonStyle(.glass)
-                .buttonBorderShape(.circle)
             }
-            .frame(maxWidth: .infinity)
         }
+    }
+
+    private var downloaded: Bool { downloads.contains(player.current?.id ?? "") }
+
+    private func pill(_ icon: String, active: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VIcon(icon, size: 24)
+                .foregroundStyle(active ? Color.accentColor : .white)
+                .frame(maxWidth: .infinity)
+                .frame(height: 64)
+                .background(Capsule().fill(Color.white.opacity(0.12)))
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+struct QueueView: View {
+    @Environment(Player.self) private var player
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                ForEach(Array(player.queue.enumerated()), id: \.offset) { position, track in
+                    Button {
+                        player.jump(to: position)
+                    } label: {
+                        HStack(spacing: 12) {
+                            ArtworkView(url: track.artworkURL, radius: 8).frame(width: 44, height: 44)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(track.title)
+                                    .foregroundStyle(position == player.index ? Color.accentColor : .primary)
+                                    .lineLimit(1)
+                                Text(track.artist).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+                            }
+                            Spacer()
+                            if position == player.index {
+                                Image(systemName: "speaker.wave.2.fill").foregroundStyle(Color.accentColor)
+                            }
+                        }
+                    }
+                }
+                .onDelete { player.removeFromQueue(at: $0) }
+                .onMove { player.moveInQueue(from: $0, to: $1) }
+            }
+            .navigationTitle("Queue")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { EditButton() }
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
+            .overlay {
+                if player.queue.isEmpty {
+                    ContentUnavailableView("Queue is empty", systemImage: "list.bullet")
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+    }
+}
+
+struct CoverBackdrop: View {
+    let url: URL
+    let size: CGSize
+    @State private var image: UIImage?
+
+    var body: some View {
+        ZStack {
+            if let image {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: size.width, height: size.height)
+                    .clipped()
+                    .blur(radius: 70)
+                    .saturation(1.3)
+                    .opacity(0.6)
+            }
+        }
+        .task(id: url) { image = await ArtworkStore.image(for: url) }
     }
 }
 
@@ -380,47 +508,3 @@ struct LyricsView: View {
     }
 }
 
-struct QueueView: View {
-    @Environment(Player.self) private var player
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        NavigationStack {
-            List {
-                ForEach(Array(player.queue.enumerated()), id: \.offset) { position, track in
-                    Button {
-                        player.jump(to: position)
-                    } label: {
-                        HStack(spacing: 12) {
-                            ArtworkView(url: track.artworkURL, radius: 8).frame(width: 44, height: 44)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(track.title)
-                                    .foregroundStyle(position == player.index ? Color.accentColor : .primary)
-                                    .lineLimit(1)
-                                Text(track.artist).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
-                            }
-                            Spacer()
-                            if position == player.index {
-                                Image(systemName: "speaker.wave.2.fill").foregroundStyle(Color.accentColor)
-                            }
-                        }
-                    }
-                }
-                .onDelete { player.removeFromQueue(at: $0) }
-                .onMove { player.moveInQueue(from: $0, to: $1) }
-            }
-            .navigationTitle("Queue")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { EditButton() }
-                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
-            }
-            .overlay {
-                if player.queue.isEmpty {
-                    ContentUnavailableView("Queue is empty", systemImage: "list.bullet")
-                }
-            }
-        }
-        .presentationDetents([.medium, .large])
-    }
-}
