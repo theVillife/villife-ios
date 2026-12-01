@@ -118,7 +118,6 @@ struct RootView: View {
         }
     }
 
-    // iPad: floating Liquid Glass icon rail, same set and order as the Windows sidebar.
     private var sidebarLayout: some View {
         ZStack(alignment: .leading) {
             ZStack {

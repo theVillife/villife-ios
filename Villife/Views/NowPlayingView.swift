@@ -1,6 +1,5 @@
 import SwiftUI
 
-/// Template icon from the asset catalog (same glyphs as the Windows and web apps).
 struct VIcon: View {
     let name: String
     var size: CGFloat = 22
@@ -45,7 +44,6 @@ struct NowPlayingView: View {
             }
             .frame(width: geo.size.width, height: geo.size.height)
         }
-        // The blurred cover lives in .background so it can never change the layout size.
         .background { background }
         .preferredColorScheme(.dark)
         .sheet(isPresented: $showQueue) { QueueView() }
@@ -57,7 +55,6 @@ struct NowPlayingView: View {
         }
     }
 
-    // MARK: Layouts
 
     private func narrowLayout(_ track: Track, width: CGFloat, height: CGFloat) -> some View {
         ScrollView(showsIndicators: false) {
@@ -203,7 +200,6 @@ struct NowPlayingView: View {
                 } else if let url = player.current?.artworkURL {
                     CoverBackdrop(url: url, size: proxy.size)
                 }
-                // Dark scrim keeps white text and controls readable on bright covers.
                 LinearGradient(
                     colors: [.black.opacity(0.35), .black.opacity(0.15), .black.opacity(0.5)],
                     startPoint: .top,
@@ -216,7 +212,6 @@ struct NowPlayingView: View {
         .ignoresSafeArea()
     }
 
-    // MARK: Pieces
 
     private var closeButton: some View {
         Button {
