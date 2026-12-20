@@ -2,7 +2,6 @@ name: Build Villife IPA
 
 on:
   push:
-    branches: [main]
     tags: ["v*"]
   workflow_dispatch:
 
@@ -11,7 +10,6 @@ permissions:
 
 jobs:
   build:
-    if: ${{ secrets.APPLE_TEAM_ID != '' && secrets.APPSTORE_KEY_ID != '' && secrets.APPSTORE_ISSUER_ID != '' && secrets.APPSTORE_PRIVATE_KEY != '' }}
     runs-on: macos-15
     steps:
       - name: Checkout
