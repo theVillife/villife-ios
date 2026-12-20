@@ -29,6 +29,7 @@ struct NowPlayingView: View {
     @State private var showQueue = false
     @State private var showPlaylists = false
     @State private var more: [Track] = []
+    @Namespace private var artSpace
 
     var body: some View {
         GeometryReader { geo in
@@ -56,28 +57,119 @@ struct NowPlayingView: View {
     }
 
 
+    @ViewBuilder
     private func narrowLayout(_ track: Track, width: CGFloat, height: CGFloat) -> some View {
-        ScrollView(showsIndicators: false) {
-            VStack(spacing: 28) {
-                VStack(spacing: 18) {
-                    grabber
-                    media(track)
-                    titleBlock(track)
-                    scrubber
-                    controls
-                    extras
+        if showLyrics {
+            lyricsLayout(track, width: width)
+                .transition(.opacity)
+        } else {
+            ScrollView(showsIndicators: false) {
+                VStack(spacing: 28) {
+                    VStack(spacing: 18) {
+                        grabber
+                        media(track)
+                        titleBlock(track)
+                        scrubber
+                        controls
+                        extras
+                    }
+                    .frame(height: height - 8)
+                    waveBar(track)
+                    artistCard(track)
+                    upNext
+                    trackSection("More from this artist", more.filter { $0.id != track.id })
                 }
-                .frame(height: height - 8)
-                waveBar(track)
-                artistCard(track)
-                upNext
-                trackSection("More from this artist", more.filter { $0.id != track.id })
+                .padding(.horizontal, 24)
+                .padding(.bottom, 40)
+                .frame(maxWidth: min(width, 520))
+                .frame(maxWidth: .infinity)
             }
-            .padding(.horizontal, 24)
-            .padding(.bottom, 40)
-            .frame(maxWidth: min(width, 520))
-            .frame(maxWidth: .infinity)
+            .transition(.opacity)
         }
+    }
+
+    private func lyricsLayout(_ track: Track, width: CGFloat) -> some View {
+        VStack(spacing: 10) {
+            HStack(spacing: 10) {
+                closeButton
+                HStack(spacing: 10) {
+                    ArtworkView(url: track.artworkURL, radius: 8)
+                        .frame(width: 34, height: 34)
+                        .matchedGeometryEffect(id: "cover", in: artSpace)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(track.title).font(.footnote.weight(.semibold)).foregroundStyle(.white).lineLimit(1)
+                        Text(track.artist).font(.caption).foregroundStyle(.white.opacity(0.65)).lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 10)
+                .frame(height: 44)
+                .glassEffect(.regular, in: .capsule)
+                Button {
+                    withAnimation(.smooth(duration: 0.55)) { showLyrics = false }
+                } label: {
+                    VIcon("vl-lyrics", size: 20).foregroundStyle(Color.accentColor).frame(width: 40, height: 40)
+                }
+                .buttonStyle(.glass)
+                .buttonBorderShape(.circle)
+            }
+            .padding(.top, 8)
+            LyricsView(track: track)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            scrubber
+            lyricsControls
+        }
+        .padding(.horizontal, 22)
+        .padding(.bottom, 14)
+        .frame(maxWidth: min(width, 520))
+        .frame(maxWidth: .infinity)
+        .background { Color.black.opacity(0.55).ignoresSafeArea() }
+    }
+
+    private var lyricsControls: some View {
+        HStack(spacing: 0) {
+            Button {
+                player.cycleRepeat()
+            } label: {
+                VIcon(player.repeatMode == .one ? "vl-repeat-one" : "vl-repeat", size: 20)
+                    .foregroundStyle(player.repeatMode != .off ? Color.accentColor : .white.opacity(0.7))
+                    .frame(maxWidth: .infinity, minHeight: 52)
+            }
+            Button {
+                player.previous()
+            } label: {
+                VIcon("vl-prev", size: 24).frame(maxWidth: .infinity, minHeight: 52)
+            }
+            Button {
+                player.togglePlay()
+            } label: {
+                Group {
+                    if player.isLoading {
+                        ProgressView()
+                    } else {
+                        VIcon(player.isPlaying ? "vl-pause" : "vl-play", size: 28)
+                    }
+                }
+                .frame(maxWidth: .infinity, minHeight: 52)
+            }
+            Button {
+                player.next()
+            } label: {
+                VIcon("vl-next", size: 24).frame(maxWidth: .infinity, minHeight: 52)
+            }
+            Button {
+                player.toggleShuffle()
+            } label: {
+                VIcon("vl-shuffle", size: 20)
+                    .foregroundStyle(player.shuffle ? Color.accentColor : .white.opacity(0.7))
+                    .frame(maxWidth: .infinity, minHeight: 52)
+            }
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(.white)
+        .padding(.horizontal, 8)
+        .glassEffect(.regular, in: .capsule)
+        .sensoryFeedback(.selection, trigger: player.isPlaying)
     }
 
     private func artistCard(_ track: Track) -> some View {
@@ -186,6 +278,7 @@ struct NowPlayingView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             ArtworkView(url: track.artworkURL, radius: 28)
+                .matchedGeometryEffect(id: "cover", in: artSpace)
                 .shadow(color: .black.opacity(0.35), radius: 24, y: 12)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -343,7 +436,7 @@ struct NowPlayingView: View {
     private var extras: some View {
         HStack(spacing: 12) {
             pill("vl-repeat", active: player.repeatMode != .off) { player.cycleRepeat() }
-            pill("vl-lyrics", active: showLyrics) { withAnimation(.smooth) { showLyrics.toggle() } }
+            pill("vl-lyrics", active: showLyrics) { withAnimation(.smooth(duration: 0.55)) { showLyrics.toggle() } }
             pill(downloaded ? "vl-download-done" : "vl-download", active: downloaded) {
                 guard let track = player.current else { return }
                 if downloads.contains(track.id) {
@@ -440,55 +533,38 @@ struct LyricsView: View {
     @Environment(Player.self) private var player
     let track: Track
     @State private var lyrics: Lyrics?
+    @State private var rows: [LyricRow] = []
     @State private var loading = true
+    @State private var browsing = false
+    @State private var resume: Task<Void, Never>?
 
-    private var activeID: Int? {
-        guard let lyrics, lyrics.isSynced else { return nil }
-        return lyrics.lines.last { $0.time <= player.position + 0.25 }?.id
+    private let anchor = UnitPoint(x: 0.5, y: 0.3)
+
+    private var activeIndex: Int? {
+        let time = player.position + 0.25
+        return rows.lastIndex { $0.start <= time }
     }
+
+    private let fade = LinearGradient(
+        stops: [
+            .init(color: .clear, location: 0),
+            .init(color: .black, location: 0.06),
+            .init(color: .black, location: 0.9),
+            .init(color: .clear, location: 1)
+        ],
+        startPoint: .top,
+        endPoint: .bottom
+    )
 
     var body: some View {
         Group {
             if loading {
-                ProgressView()
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let lyrics {
                 if lyrics.isSynced {
-                    ScrollViewReader { proxy in
-                        ScrollView {
-                            LazyVStack(alignment: .leading, spacing: 18) {
-                                ForEach(lyrics.lines) { line in
-                                    Text(line.text.isEmpty ? "♪" : line.text)
-                                        .font(.title2.weight(.bold))
-                                        .foregroundStyle(.white)
-                                        .multilineTextAlignment(.leading)
-                                        .fixedSize(horizontal: false, vertical: true)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                        .shadow(color: .black.opacity(0.4), radius: 6)
-                                        .opacity(line.id == activeID ? 1 : 0.5)
-                                        .scaleEffect(line.id == activeID ? 1 : 0.97, anchor: .leading)
-                                        .animation(.smooth, value: activeID)
-                                        .id(line.id)
-                                        .onTapGesture { player.seek(to: line.time) }
-                                }
-                            }
-                            .padding(.vertical, 60)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                        .scrollIndicators(.hidden)
-                        .onChange(of: activeID) { _, id in
-                            if let id { withAnimation(.smooth) { proxy.scrollTo(id, anchor: .center) } }
-                        }
-                    }
+                    synced
                 } else {
-                    ScrollView {
-                        Text(lyrics.plain)
-                            .font(.title3.weight(.semibold))
-                            .foregroundStyle(.white)
-                            .shadow(color: .black.opacity(0.4), radius: 6)
-                            .padding(.vertical, 24)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .scrollIndicators(.hidden)
+                    plain(lyrics)
                 }
             } else {
                 ContentUnavailableView("No lyrics found", systemImage: "text.quote")
@@ -497,9 +573,232 @@ struct LyricsView: View {
         .task(id: track.id) {
             loading = true
             lyrics = nil
-            lyrics = await SearchAPI.lyrics(for: track)
+            rows = []
+            let found = await SearchAPI.lyrics(for: track)
+            lyrics = found
+            rows = LyricRow.build(found?.lines ?? [])
             loading = false
+        }
+    }
+
+    private var synced: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 22) {
+                    ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
+                        rowView(row, index: index)
+                    }
+                }
+                .padding(.top, 30)
+                .padding(.bottom, 280)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .scrollIndicators(.hidden)
+            .simultaneousGesture(DragGesture(minimumDistance: 8).onChanged { _ in pauseFollowing() })
+            .onChange(of: activeIndex) { _, index in
+                guard let index, !browsing else { return }
+                withAnimation(.smooth(duration: 0.8)) { proxy.scrollTo(rows[index].id, anchor: anchor) }
+            }
+            .onChange(of: browsing) { _, value in
+                guard !value, let index = activeIndex else { return }
+                withAnimation(.smooth(duration: 0.8)) { proxy.scrollTo(rows[index].id, anchor: anchor) }
+            }
+            .onAppear {
+                guard let index = activeIndex else { return }
+                proxy.scrollTo(rows[index].id, anchor: anchor)
+            }
+        }
+        .mask(fade)
+    }
+
+    private func rowView(_ row: LyricRow, index: Int) -> some View {
+        let distance = activeIndex.map { abs(index - $0) } ?? index + 1
+        let active = distance == 0
+        let blur: CGFloat = browsing ? 0 : min(CGFloat(distance) * 0.9, 5)
+        let opacity: Double = active ? 1 : (browsing ? 0.6 : max(0.55 - Double(distance) * 0.07, 0.1))
+        return content(row, active: active)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .scaleEffect(active || browsing ? 1 : 0.97, anchor: .leading)
+            .opacity(opacity)
+            .blur(radius: blur)
+            .animation(.smooth(duration: 0.5), value: activeIndex)
+            .animation(.smooth(duration: 0.3), value: browsing)
+            .id(row.id)
+            .contentShape(Rectangle())
+            .onTapGesture {
+                player.seek(to: row.start)
+                browsing = false
+            }
+    }
+
+    @ViewBuilder
+    private func content(_ row: LyricRow, active: Bool) -> some View {
+        switch row.kind {
+        case .dots:
+            IntroDots(progress: progress(row), active: active)
+                .padding(.vertical, 6)
+        case .line(let line):
+            VStack(alignment: .leading, spacing: 4) {
+                if active {
+                    Text(karaoke(line.text, marks: row.marks, progress: progress(row)))
+                } else {
+                    Text(line.text).foregroundStyle(.white)
+                }
+                if let latin = line.latin {
+                    Text(latin)
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.6))
+                }
+            }
+            .font(.system(size: 24, weight: .semibold))
+            .tracking(-0.3)
+            .lineSpacing(2)
+            .multilineTextAlignment(.leading)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func progress(_ row: LyricRow) -> Double {
+        let span = max(row.end - row.start, 0.1)
+        return min(max((player.position - row.start) / span, 0), 1)
+    }
+
+    private func karaoke(_ text: String, marks: [Double], progress: Double) -> AttributedString {
+        var result = AttributedString()
+        let characters = Array(text)
+        for (offset, character) in characters.enumerated() {
+            var piece = AttributedString(String(character))
+            var fill = 0.0
+            if offset + 1 < marks.count {
+                let from = marks[offset]
+                let to = marks[offset + 1]
+                fill = min(max((progress - from) / max(to - from, 0.001), 0), 1)
+            }
+            piece.foregroundColor = Color.white.opacity(0.38 + 0.62 * fill)
+            result.append(piece)
+        }
+        return result
+    }
+
+    private func plain(_ lyrics: Lyrics) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                ForEach(Array(lyrics.plain.components(separatedBy: "\n\n").enumerated()), id: \.offset) { _, block in
+                    Text(block)
+                        .font(.system(size: 22, weight: .semibold))
+                        .tracking(-0.3)
+                        .foregroundStyle(.white.opacity(0.9))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            .padding(.top, 30)
+            .padding(.bottom, 200)
+        }
+        .scrollIndicators(.hidden)
+        .mask(fade)
+    }
+
+    private func pauseFollowing() {
+        browsing = true
+        resume?.cancel()
+        resume = Task {
+            try? await Task.sleep(for: .seconds(3.5))
+            guard !Task.isCancelled else { return }
+            browsing = false
         }
     }
 }
 
+struct LyricRow: Identifiable {
+    enum Kind {
+        case dots
+        case line(LyricLine)
+    }
+
+    let id: Int
+    let start: Double
+    let end: Double
+    let kind: Kind
+    var marks: [Double] = []
+
+    private static let vowels = Set("aeiouyAEIOUYаеёиоуыэюяАЕЁИОУЫЭЮЯáéíóúàèìòùâêîôûäöüãõåæøœ")
+
+    private static func weight(_ character: Character) -> Double {
+        if character == " " { return 0.25 }
+        if vowels.contains(character) { return 1 }
+        if character.isLetter { return 0.35 }
+        if character.isNumber { return 0.8 }
+        return 0.1
+    }
+
+    private static func syllables(_ text: String) -> Double {
+        let count = text.reduce(0.0) { $0 + (vowels.contains($1) ? 1 : 0) }
+        return count > 0 ? count : max(Double(text.count) * 0.5, 1)
+    }
+
+    private static func makeMarks(for text: String) -> [Double] {
+        let weights = text.map(weight)
+        let total = max(weights.reduce(0, +), 0.001)
+        var result: [Double] = [0]
+        var running = 0.0
+        for value in weights {
+            running += value
+            result.append(running / total)
+        }
+        return result
+    }
+
+    static func build(_ lines: [LyricLine]) -> [LyricRow] {
+        var spoken = 0.0
+        var spent = 0.0
+        for (index, line) in lines.enumerated() where index + 1 < lines.count {
+            let gap = lines[index + 1].time - line.time
+            let text = line.text.trimmingCharacters(in: .whitespaces)
+            if !text.isEmpty && gap > 0.3 && gap <= 5 {
+                spoken += syllables(text)
+                spent += gap
+            }
+        }
+        let rate = spent > 0 ? min(max(spoken / spent, 2.5), 7.5) : 4.5
+
+        var rows: [LyricRow] = []
+        func add(_ start: Double, _ end: Double, _ kind: Kind, _ marks: [Double] = []) {
+            rows.append(LyricRow(id: rows.count, start: start, end: end, kind: kind, marks: marks))
+        }
+        if let first = lines.first, first.time >= 3 { add(0, first.time, .dots) }
+        for (index, line) in lines.enumerated() {
+            let hasNext = index + 1 < lines.count
+            let next = hasNext ? lines[index + 1].time : line.time + 8
+            let gap = max(next - line.time, 0.1)
+            let text = line.text.trimmingCharacters(in: .whitespaces)
+            if text.isEmpty {
+                if hasNext && gap >= 3 { add(line.time, next, .dots) }
+                continue
+            }
+            let held = max(gap - 0.12, 0.2)
+            let sung = gap <= 5 ? held : min(held, max(1.2, syllables(text) / rate))
+            add(line.time, line.time + sung, .line(line), makeMarks(for: line.text))
+            if hasNext && gap - sung >= 6 { add(line.time + sung, next, .dots) }
+        }
+        return rows
+    }
+}
+
+struct IntroDots: View {
+    let progress: Double
+    let active: Bool
+
+    var body: some View {
+        HStack(spacing: 8) {
+            ForEach(0..<3, id: \.self) { index in
+                let fill = min(max(progress * 3 - Double(index), 0), 1)
+                Circle()
+                    .fill(.white.opacity(0.28 + 0.72 * fill))
+                    .frame(width: 10, height: 10)
+                    .scaleEffect(1 + 0.3 * fill)
+            }
+        }
+        .scaleEffect(active ? 1.1 : 0.8, anchor: .leading)
+        .animation(.smooth(duration: 0.3), value: active)
+    }
+}
